@@ -74,13 +74,13 @@ Paillier auxiliary data is not part of the restored share. A repairing party tha
 
 Round 1. Each helper samples a random pad for every later helper and sends it. Those pads do not depend on the sender's share. The diagonal pad, which does depend on the share, stays local.
 
-Round 2. Each helper sends its $\sigma$ and the share metadata to the repairing party. The metadata is `sid`, the missing index, the helper set, $Y$, $X$, $I$, $t$, and the chain code when HD wallets are on.
+Round 2. Each helper sends its $\sigma$ and the share metadata to the repairing party. The metadata is `sid`, the missing index, the helper set, $Y$, $X$, $I$, $t$, and the chain code when the key has one. Both sides omitting it matches.
 
 Round 3. The repairing party checks that every helper's metadata equals its own copy, sums the $\sigma$ values, and checks the result against $X_r$. Helpers do not perform that check.
 
 ## HD wallets
 
-The `hd-wallet` feature includes the chain code in the share metadata. Every participant in the run has to be built with the same choice. A chain code on one side and a different chain code on the other makes the metadata disagree, and the repairing party rejects the share.
+The `hd-wallet` feature includes the chain code in the share metadata when the key has one. Every participant in the run has to be built with the same choice, because the feature changes the metadata type. Both sides omitting the chain code matches. A different chain code, or a chain code on only one side, makes the repairing party reject the share.
 
 ## Building
 

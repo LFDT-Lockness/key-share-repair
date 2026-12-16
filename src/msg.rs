@@ -4,14 +4,15 @@ use serde::{Deserialize, Serialize};
 
 /// Messages for one repair run.
 ///
-/// Every seat sends exactly one message to every other seat in each round.
-/// `pad`, `sigma`, and `metadata` are set only on the edges the specification names.
+/// Round 1 is a pad from an earlier helper to a later helper. Round 2 is a
+/// sigma and the share metadata from a helper to the repairing party. A seat
+/// sends a message only on those edges.
 #[derive(ProtocolMessage, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub enum Msg<E: Curve> {
-    /// A pad when the sender is an earlier helper.
+    /// A pad from an earlier helper to a later helper.
     Round1(MsgRound1<E>),
-    /// Share-dependent value and metadata, present only from a helper to the repairing party.
+    /// Sigma and share metadata from a helper to the repairing party.
     Round2(MsgRound2<E>),
 }
 
@@ -19,18 +20,18 @@ pub enum Msg<E: Curve> {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct MsgRound1<E: Curve> {
-    /// Pad addressed to this recipient. `None` when this edge carries no pad.
-    pub pad: Option<Scalar<E>>,
+    /// Pad from this helper to a later helper.
+    pub pad: Scalar<E>,
 }
 
 /// Round 2 payload.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct MsgRound2<E: Curve> {
-    /// Sigma addressed to the repairing party. `None` on every other edge.
-    pub sigma: Option<Scalar<E>>,
-    /// Share metadata addressed to the repairing party. `None` on every other edge.
-    pub metadata: Option<ShareMetadata<E>>,
+    /// Sigma owed to the repairing party.
+    pub sigma: Scalar<E>,
+    /// Share metadata accompanying the sigma.
+    pub metadata: ShareMetadata<E>,
 }
 
 /// Public description of this repair.
@@ -54,7 +55,7 @@ pub struct ShareMetadata<E: Curve> {
     pub evaluation_points: Vec<NonZero<Scalar<E>>>,
     /// Reconstruction threshold.
     pub threshold: u16,
-    /// Chain code, present when the `hd-wallet` feature is enabled.
+    /// Chain code(or the key), present when the `hd-wallet` feature is enabled.
     #[cfg(feature = "hd-wallet")]
     pub chain_code: Option<[u8; 32]>,
 }

@@ -1,10 +1,10 @@
 //! Two-round triangular repair.
 //!
 //! Seats `0..t-1` are the helpers in increasing key-share index order.
-//! Seat `t` is the repairing party. Each seat sends one point-to-point
-//! message to every other seat per round. Pads, sigmas, and metadata are
-//! `None` on edges the specification does not use. After round 2, the
-//! repairing party checks the metadata locally. That check is round 3.
+//! Seat `t` is the repairing party. A helper sends a pad only to each later
+//! helper, then sends its sigma and the share metadata only to seat `t`.
+//! After round 2, the repairing party checks the metadata locally. That
+//! check is round 3.
 
 // Called from the crate tests only. There is no public entry point yet.
 #![allow(dead_code)]
@@ -47,7 +47,6 @@ pub(crate) enum Role<'a, E: Curve> {
 
 struct Inputs<'a, E: Curve> {
     t: u16,
-    n_parties: u16,
     shared_public_key: &'a NonZero<Point<E>>,
     public_shares: &'a [NonZero<Point<E>>],
     evaluation_points: &'a [NonZero<Scalar<E>>],
@@ -75,51 +74,37 @@ where
     let MpcParty { delivery, .. } = party.into_party();
     let (incomings, mut outgoings) = delivery.split();
 
+    // Contributing parties are a prefix of the seats. `p2p(seat, seat)` waits
+    // for every earlier helper. `p2p(seat, 0)` is already complete.
+    let round1_parties = if job.seat == inputs.t { 0 } else { job.seat };
+    let round2_parties = if job.seat == inputs.t { inputs.t } else { 0 };
     let mut rounds = RoundsRouter::<Msg<E>>::builder();
-    let round1 = rounds.add_round(RoundInput::<MsgRound1<E>>::p2p(job.seat, inputs.n_parties));
-    let round2 = rounds.add_round(RoundInput::<MsgRound2<E>>::p2p(job.seat, inputs.n_parties));
+    let round1 = rounds.add_round(RoundInput::<MsgRound1<E>>::p2p(job.seat, round1_parties));
+    let round2 = rounds.add_round(RoundInput::<MsgRound2<E>>::p2p(job.seat, round2_parties));
     let mut rounds = rounds.listen(incomings);
 
-    send_to_others(&mut outgoings, inputs.n_parties, job.seat, |recipient| {
-        Msg::Round1(MsgRound1 {
-            pad: pad_on_edge(job.seat, recipient, inputs.t, &outgoing_pads),
-        })
-    })
-    .await?;
+    let pads = outgoing_pads
+        .iter()
+        .zip(job.seat + 1..inputs.t)
+        .map(|(&pad, recipient)| Outgoing::p2p(recipient, Msg::Round1(MsgRound1 { pad })));
+    send_msgs(&mut outgoings, pads).await?;
 
     let round1_msgs = rounds.complete(round1).await.map_err(Error::receive)?;
 
-    let payload = if job.seat == inputs.t {
-        None
-    } else {
-        match helper_sigma(&job, &inputs, &outgoing_pads, &round1_msgs) {
-            Ok(sigma) => Some((sigma, share_metadata(&job, &inputs))),
-            Err(err) => {
-                // An empty round 2 is not a share-dependent value. The router
-                // still needs one round-2 message from this seat or the others block.
-                exchange_round2(
-                    &mut outgoings,
-                    &mut rounds,
-                    round2,
-                    inputs.n_parties,
-                    job.seat,
-                    None,
-                )
-                .await?;
-                return Err(err);
-            }
-        }
-    };
+    if job.seat != inputs.t {
+        let sigma = helper_sigma(&job, &inputs, &outgoing_pads, &round1_msgs)?;
+        let metadata = share_metadata(&job, &inputs);
+        send_msgs(
+            &mut outgoings,
+            [Outgoing::p2p(
+                inputs.t,
+                Msg::Round2(MsgRound2 { sigma, metadata }),
+            )],
+        )
+        .await?;
+    }
 
-    let round2_msgs = exchange_round2(
-        &mut outgoings,
-        &mut rounds,
-        round2,
-        inputs.n_parties,
-        job.seat,
-        payload,
-    )
-    .await?;
+    let round2_msgs = rounds.complete(round2).await.map_err(Error::receive)?;
 
     if job.seat != inputs.t {
         return Ok(None);
@@ -166,7 +151,6 @@ fn validate<'a, E: Curve>(job: &Job<'a, E>) -> Result<Inputs<'a, E>, Error> {
 
     Ok(Inputs {
         t,
-        n_parties: t.checked_add(1).ok_or(Error::InvalidArgs)?,
         shared_public_key: &info.shared_public_key,
         public_shares: &info.public_shares,
         evaluation_points: &vss.I,
@@ -196,13 +180,9 @@ fn metadata_matches<E: Curve>(
     round2: &RoundMsgs<MsgRound2<E>>,
 ) -> Result<(), Error> {
     let local = share_metadata(job, inputs);
-    for (sender, _msg_id, msg) in round2.iter_indexed() {
-        if sender >= inputs.t {
-            continue;
-        }
-        match &msg.metadata {
-            Some(metadata) if metadata == &local => {}
-            _ => return Err(Error::MetadataMismatch),
+    for (_sender, _msg_id, msg) in round2.iter_indexed() {
+        if msg.metadata != local {
+            return Err(Error::MetadataMismatch);
         }
     }
     Ok(())
@@ -218,23 +198,6 @@ where
     }
     let count = usize::from(t - 1 - seat);
     (0..count).map(|_| Scalar::random(rng)).collect()
-}
-
-/// Pad carried from helper seat `sender` to seat `recipient`.
-///
-/// Outgoing pads are stored in recipient order, skipping every edge that
-/// does not go to a later helper.
-fn pad_on_edge<E: Curve>(
-    sender: u16,
-    recipient: u16,
-    t: u16,
-    outgoing_pads: &[Scalar<E>],
-) -> Option<Scalar<E>> {
-    if sender >= t || recipient >= t || recipient <= sender {
-        return None;
-    }
-    let index = usize::from(recipient - sender - 1);
-    outgoing_pads.get(index).copied()
 }
 
 fn helper_sigma<E: Curve>(
@@ -257,12 +220,8 @@ fn helper_sigma<E: Curve>(
     let diagonal = lambda - outgoing_pads.iter().copied().sum::<Scalar<E>>();
 
     let mut sigma = diagonal;
-    for (sender, _msg_id, msg) in round1.iter_indexed() {
-        if sender >= job.seat {
-            continue;
-        }
-        let pad = msg.pad.ok_or(Error::MissingPad)?;
-        sigma += pad;
+    for (_sender, _msg_id, msg) in round1.iter_indexed() {
+        sigma += msg.pad;
     }
 
     #[cfg(test)]
@@ -279,12 +238,8 @@ fn accept_share<E: Curve>(
     round2: &RoundMsgs<MsgRound2<E>>,
 ) -> Result<Option<NonZero<SecretScalar<E>>>, Error> {
     let mut sum = Scalar::<E>::zero();
-    for (sender, _msg_id, msg) in round2.iter_indexed() {
-        if sender >= inputs.t {
-            continue;
-        }
-        let sigma = msg.sigma.ok_or(Error::MissingSigma)?;
-        sum += sigma;
+    for (_sender, _msg_id, msg) in round2.iter_indexed() {
+        sum += msg.sigma;
     }
 
     let mut wide = sum;
@@ -297,11 +252,9 @@ fn accept_share<E: Curve>(
     Ok(Some(restored))
 }
 
-async fn send_to_others<E, S>(
+async fn send_msgs<E, S>(
     outgoings: &mut S,
-    n_parties: u16,
-    seat: u16,
-    mut message: impl FnMut(u16) -> Msg<E>,
+    messages: impl IntoIterator<Item = Outgoing<Msg<E>>>,
 ) -> Result<(), Error>
 where
     E: Curve,
@@ -310,44 +263,11 @@ where
 {
     use futures_util::SinkExt;
 
-    let messages = (0..n_parties)
-        .filter(move |recipient| *recipient != seat)
-        .map(|recipient| Ok(Outgoing::p2p(recipient, message(recipient))));
+    let messages = messages.into_iter().map(Ok);
     outgoings
         .send_all(&mut futures_util::stream::iter(messages))
         .await
         .map_err(Error::send)
-}
-
-async fn exchange_round2<E, S, In, RecvErr>(
-    outgoings: &mut S,
-    rounds: &mut RoundsRouter<Msg<E>, In>,
-    round2: round_based::rounds_router::Round<RoundInput<MsgRound2<E>>>,
-    n_parties: u16,
-    seat: u16,
-    payload: Option<(Scalar<E>, ShareMetadata<E>)>,
-) -> Result<RoundMsgs<MsgRound2<E>>, Error>
-where
-    E: Curve,
-    S: futures_util::Sink<Outgoing<Msg<E>>> + Unpin,
-    S::Error: std::error::Error + Send + Sync + 'static,
-    In: futures_util::Stream<Item = Result<round_based::Incoming<Msg<E>>, RecvErr>> + Unpin,
-    RecvErr: std::error::Error + Send + Sync + 'static,
-{
-    let repairing_seat = n_parties - 1;
-    let mut payload = payload;
-    send_to_others(outgoings, n_parties, seat, |recipient| {
-        let (sigma, metadata) = if recipient == repairing_seat {
-            payload.take().map_or((None, None), |(sigma, metadata)| {
-                (Some(sigma), Some(metadata))
-            })
-        } else {
-            (None, None)
-        };
-        Msg::Round2(MsgRound2 { sigma, metadata })
-    })
-    .await?;
-    rounds.complete(round2).await.map_err(Error::receive)
 }
 
 #[cfg(test)]

@@ -12,12 +12,6 @@ pub(crate) enum Error {
     /// A helper's share metadata does not match the repairing party's copy
     #[displaydoc("helpers disagree on the share metadata")]
     MetadataMismatch,
-    /// An earlier helper omitted the pad this seat needs
-    #[displaydoc("missing pad from an earlier helper")]
-    MissingPad,
-    /// A helper omitted the value owed to the repairing party
-    #[displaydoc("missing sigma from a helper")]
-    MissingSigma,
     /// `x_r * G` is not the public share at the repairing index
     #[displaydoc("reconstructed share does not match the public share")]
     BadReconstruction,

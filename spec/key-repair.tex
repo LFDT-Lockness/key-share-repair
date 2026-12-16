@@ -108,7 +108,7 @@ Any $t$ holders of a larger key can be those helpers.
     \item threshold parameter $t$, $2 \le t \le n-1$,
     \item joint public key $Y \in \E$,
     \item injective map $I : [n] \to \Z_q \setminus \{0\}$,
-    \item if HD wallets are enabled, chain code $c \in \Byte^{32}$.
+    \item chain code $c \in \Byte^{32}$ when the key has one. Both sides omitting it matches.
     \end{itemize}
     $P_r$ does not hold $x_r$, and need not hold a key-share record at all.
     A coordinator (or any helper) supplies $P_r$ with the public data $(Y, \vec X, I, t, n)$ and, if enabled, $c$, as protocol input before Round~1.
@@ -148,14 +148,14 @@ Any $t$ holders of a larger key can be those helpers.
         \State Compute $\sigma_{h_a} = \delta_{h_a, h_a} + \displaystyle\sum_{b=0}^{a-1} \delta_{h_a, h_b} \bmod q$
               \Comment{empty sum when $a = 0$}
         \State Send $\sigma_{h_a}$ and the share metadata $(\sid, r, \Hs, Y, \vec X, I, t)$ to $P_r$
-              \Comment{\parbox[t]{.32\linewidth}{include $c$ if HD wallets are enabled}}
+              \Comment{\parbox[t]{.32\linewidth}{include $c$ when the key has one}}
     \end{algorithmic}
 
     \item[\textbf{Round 3.}] \quad Repairing party $P_r$.
     \begin{algorithmic}[1]
         \State Receive $(\sigma_h, \mathrm{meta}_h)$ from every $P_h$ with $h \in \Hs$
         \State Assert $\mathrm{meta}_h \? = (\sid, r, \Hs, Y, \vec X, I, t)$ for every $h \in \Hs$
-              \Comment{\parbox[t]{.32\linewidth}{include $c$ on both sides if HD wallets are enabled}}
+              \Comment{\parbox[t]{.32\linewidth}{include $c$ on both sides, or omit it on both}}
         \State Compute $x_r = \displaystyle\sum_{h \in \Hs} \sigma_h \bmod q$
         \State Assert $x_r \cdot G \? = X_r$
         \State \Return $x_r$
