@@ -45,7 +45,7 @@ pub struct ShareMetadata<E: Curve> {
     pub sid: Vec<u8>,
     /// Key-share index being restored.
     pub repairing: u16,
-    /// Helper key-share indexes, strictly increasing.
+    /// Helper key-share indexes, in the sequence agreed for this run.
     pub helpers: Vec<u16>,
     /// Joint public key.
     pub shared_public_key: NonZero<Point<E>>,

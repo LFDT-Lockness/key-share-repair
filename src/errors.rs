@@ -1,11 +1,8 @@
-// Used by the private protocol, which itself is only called from tests.
-#![allow(dead_code)]
-
 use round_based::rounds_router::errors::CompleteRoundError;
-use round_based::rounds_router::simple_store::RoundInputError;
 
+/// Error of a key-share repair run.
 #[derive(Debug, displaydoc::Display, thiserror::Error)]
-pub(crate) enum Error {
+pub enum KeyRepairError {
     /// Caller inputs do not describe a repair this protocol can run
     #[displaydoc("invalid arguments")]
     InvalidArgs,
@@ -20,8 +17,9 @@ pub(crate) enum Error {
     Io(#[source] IoError),
 }
 
+/// Transport error while sending or receiving a repair message.
 #[derive(Debug, displaydoc::Display, thiserror::Error)]
-pub(crate) enum IoError {
+pub enum IoError {
     /// Outgoing sink rejected a message
     #[displaydoc("send message")]
     Send(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -30,7 +28,7 @@ pub(crate) enum IoError {
     Receive(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-impl Error {
+impl KeyRepairError {
     pub(crate) fn send<E>(err: E) -> Self
     where
         E: std::error::Error + Send + Sync + 'static,
@@ -38,8 +36,9 @@ impl Error {
         Self::Io(IoError::Send(Box::new(err)))
     }
 
-    pub(crate) fn receive<E>(err: CompleteRoundError<RoundInputError, E>) -> Self
+    pub(crate) fn receive<S, E>(err: CompleteRoundError<S, E>) -> Self
     where
+        S: std::error::Error + Send + Sync + 'static,
         E: std::error::Error + Send + Sync + 'static,
     {
         Self::Io(IoError::Receive(Box::new(err)))

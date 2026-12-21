@@ -60,6 +60,8 @@ jobs:
       with:
         cache-on-failure: "true"
     - name: Run tests
+      run: cargo test --release
+    - name: Run tests with all features
       run: cargo test --release --all-features
 
   check-doc:
